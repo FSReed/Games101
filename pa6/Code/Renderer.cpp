@@ -35,7 +35,10 @@ void Renderer::Render(const Scene& scene)
             // *scale*, and x (horizontal) variable with the *imageAspectRatio*
 
             // Don't forget to normalize this direction!
-
+            Vector3f dir{x, y, -1};
+            dir = dir / std::sqrt(std::pow(x, 2) + std::pow(y, 2) + 1);
+            Ray ray = Ray(eye_pos, dir, 0);
+            framebuffer[m++] = scene.castRay(ray, 0);
         }
         UpdateProgress(j / (float)scene.height);
     }
