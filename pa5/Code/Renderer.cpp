@@ -230,6 +230,15 @@ void Renderer::Render(const Scene& scene)
             // Also, don't forget to multiply both of them with the variable *scale*, and
             // x (horizontal) variable with the *imageAspectRatio*            
 
+            // 先确认三维空间中屏幕的范围
+            float h_3d = scale * 2;
+            float w_3d = h_3d * imageAspectRatio;
+            // 当前像素在原屏幕上所处的位置
+            x = (i + 0.5) / scene.width;
+            y = (scene.height - j - 0.5) / scene.height;
+            // 投影到三维空间屏幕上
+            x = -w_3d / 2 + w_3d * x;
+            y = -h_3d / 2 + h_3d * y;
             Vector3f dir = Vector3f(x, y, -1); // Don't forget to normalize this direction!
             framebuffer[m++] = castRay(eye_pos, dir, scene, 0);
         }

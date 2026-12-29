@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.hpp"
+#include "Vector.hpp"
 
 #include <cstring>
 
@@ -8,10 +9,19 @@ bool rayTriangleIntersect(const Vector3f& v0, const Vector3f& v1, const Vector3f
                           const Vector3f& dir, float& tnear, float& u, float& v)
 {
     // TODO: Implement this function that tests whether the triangle
-    // that's specified bt v0, v1 and v2 intersects with the ray (whose
+    // that's specified by v0, v1 and v2 intersects with the ray (whose
     // origin is *orig* and direction is *dir*)
     // Also don't forget to update tnear, u and v.
-    return false;
+    Vector3f E_1 = v1 - v0;
+    Vector3f E_2 = v2 - v0;
+    Vector3f S = orig - v0;
+    Vector3f S_1 = crossProduct(dir, E_2);
+    Vector3f S_2 = crossProduct(S, E_1);
+    float denom = dotProduct(S_1, E_1);
+    tnear = dotProduct(S_2, E_2) /denom;
+    u = dotProduct(S_1, S) / denom;
+    v = dotProduct(S_2, dir) / denom;
+    return tnear >= 0 && u >= 0 & v >= 0 & (1 - u - v) >= 0;
 }
 
 class MeshTriangle : public Object
