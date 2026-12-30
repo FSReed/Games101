@@ -39,6 +39,9 @@ public:
 
     // BVHAccel Private Methods
     BVHBuildNode* recursiveBuild(std::vector<Object*>objects);
+    BVHBuildNode* recursiveBuildSAH(std::vector<Object*>objects);
+    Vector3f getSplitCosts(const std::vector<Object*>& objects, Object* obj);
+    float getCost(std::vector<Object*> low, std::vector<Object*> high);
 
     // BVHAccel Private Data
     const int maxPrimsInNode;
