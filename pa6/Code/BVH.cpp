@@ -2,6 +2,7 @@
 #include <cassert>
 #include <limits>
 #include "BVH.hpp"
+#include "Vector.hpp"
 
 BVHAccel::BVHAccel(std::vector<Object*> p, int maxPrimsInNode,
                    SplitMethod splitMethod)
@@ -229,83 +230,58 @@ float BVHAccel::getCost(std::vector<Object*> low, std::vector<Object*> high) {
 }
 
 SplitResult BVHAccel::getSplitCosts_Binned(const std::vector<Object*>& objects) {
-    Bounds3 bound;
-    std::vector<Bin> x_bins(BIN_NUM);
-    std::vector<Bin> y_bins(BIN_NUM);
-    std::vector<Bin> z_bins(BIN_NUM);
+    Vector3f pMin{std::numeric_limits<float>::infinity()}, pMax = std::numeric_limits<float>::lowest();
     for (auto obj : objects) {
-        bound = Union(bound, obj->getBounds());
+        auto cent = obj->getBounds().Centroid();
+        pMin = Vector3f::Min(pMin, cent);
+        pMax = Vector3f::Max(pMax, cent);
     }
+    Bounds3 bound{pMin, pMax};
 
-    for (auto obj : objects) {
-        // rate = (x_curr - x_min) / (x_max - x_min); (0 -> 1)
-        // bucket_index = rate * bucket_num;(0 -> bucket_num);
-        // clamp to: 0 -> bucket_num - 1
-        Vector3f curr_pos = obj->getBounds().Centroid();
-        Vector3f denom = Vector3f{1 / (bound.pMax - bound.pMin).x, 1 / (bound.pMax - bound.pMin).y, 1 / (bound.pMax - bound.pMin).z};
-        auto bin_indices = (curr_pos - bound.pMin) * denom * BIN_NUM;
-        bin_indices.x = std::clamp((int)bin_indices.x, 0, BIN_NUM - 1);
-        bin_indices.y = std::clamp((int)bin_indices.y, 0, BIN_NUM - 1);
-        bin_indices.z = std::clamp((int)bin_indices.z, 0, BIN_NUM - 1);
-        ++x_bins[bin_indices.x].count;
-        ++y_bins[bin_indices.y].count;
-        ++z_bins[bin_indices.z].count;
+    const Vector3f extent = bound.Diagonal();
+    SplitResult result{};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (extent[axis] == 0) continue;
+        const float origin = bound.pMin[axis];
+        const float inv_extent = 1.0f / extent[axis];
 
-        x_bins[bin_indices.x].bound = Union(x_bins[bin_indices.x].bound, obj->getBounds());
-        y_bins[bin_indices.y].bound = Union(y_bins[bin_indices.y].bound, obj->getBounds());
-        z_bins[bin_indices.z].bound = Union(z_bins[bin_indices.z].bound, obj->getBounds());
-    }
-
-    // 制作前后缀数组
-    std::vector<Bin> prefix_x(BIN_NUM), suffix_x(BIN_NUM);
-    std::vector<Bin> prefix_y(BIN_NUM), suffix_y(BIN_NUM);
-    std::vector<Bin> prefix_z(BIN_NUM), suffix_z(BIN_NUM);
-    prefix_x[0] = x_bins[0];
-    suffix_x[BIN_NUM - 1] = x_bins[BIN_NUM - 1];
-    prefix_y[0] = y_bins[0];
-    suffix_y[BIN_NUM - 1] = y_bins[BIN_NUM - 1];
-    prefix_z[0] = z_bins[0];
-    suffix_z[BIN_NUM - 1] = z_bins[BIN_NUM - 1];
-    for (auto i = 1; i < BIN_NUM; ++i) {
-        prefix_x[i].count = prefix_x[i - 1].count + x_bins[i].count;
-        prefix_x[i].bound = Union(prefix_x[i - 1].bound, x_bins[i].bound);
-        suffix_x[BIN_NUM - i - 1].count = suffix_x[BIN_NUM - i].count + x_bins[BIN_NUM - i - 1].count;
-        suffix_x[BIN_NUM - i - 1].bound = Union(suffix_x[BIN_NUM - i].bound, x_bins[BIN_NUM - i - 1].bound);
-        // TODO: y and z
-        prefix_y[i].count = prefix_y[i - 1].count + y_bins[i].count;
-        prefix_y[i].bound = Union(prefix_y[i - 1].bound, y_bins[i].bound);
-        suffix_y[BIN_NUM - i - 1].count = suffix_y[BIN_NUM - i].count + y_bins[BIN_NUM - i - 1].count;
-        suffix_y[BIN_NUM - i - 1].bound = Union(suffix_y[BIN_NUM - i].bound, y_bins[BIN_NUM - i - 1].bound);
-        prefix_z[i].count = prefix_z[i - 1].count + z_bins[i].count;
-        prefix_z[i].bound = Union(prefix_z[i - 1].bound, z_bins[i].bound);
-        suffix_z[BIN_NUM - i - 1].count = suffix_z[BIN_NUM - i].count + z_bins[BIN_NUM - i - 1].count;
-        suffix_z[BIN_NUM - i - 1].bound = Union(suffix_z[BIN_NUM - i].bound, z_bins[BIN_NUM - i - 1].bound);
-    }
-
-    // 寻找桶的划分位置
-    float x_min_cost = std::numeric_limits<float>::infinity(), y_min_cost = x_min_cost, z_min_cost = x_min_cost;
-    // 分割位置位于两桶之间
-    float x_split_pos = 0, y_split_pos = 0, z_split_pos = 0;
-    for (auto i = 0; i < BIN_NUM - 1; ++i) {
-        auto curr_x_cost = prefix_x[i].count * prefix_x[i].bound.SurfaceArea() + suffix_x[i + 1].count * suffix_x[i + 1].bound.SurfaceArea();
-        if (curr_x_cost < x_min_cost) {
-            x_min_cost = curr_x_cost;
-            x_split_pos = (i + 1) * (bound.pMax.x - bound.pMin.x) / (float)BIN_NUM + bound.pMin.x;
+        // 按包围盒中心分桶
+        std::vector<Bin> bins(BIN_NUM);
+        for (auto obj : objects) {
+            Bounds3 bounds = obj->getBounds();
+            const float offset = bounds.Centroid()[axis] - origin;
+            const int index = static_cast<int>(offset * inv_extent * BIN_NUM);
+            Bin& bin = bins[std::clamp(index, 0, BIN_NUM - 1)];
+            ++bin.count;
+            bin.bound = Union(bin.bound, bounds);
         }
-        // TODO: y and z
-        auto curr_y_cost = prefix_y[i].count * prefix_y[i].bound.SurfaceArea() + suffix_y[i + 1].count * suffix_y[i + 1].bound.SurfaceArea();
-        if (curr_y_cost < y_min_cost) {
-            y_min_cost = curr_y_cost;
-            y_split_pos = (i + 1) * (bound.pMax.y - bound.pMin.y) / (float)BIN_NUM + bound.pMin.y;
+
+        // 累计每个桶及其左侧、右侧的物体数量和包围盒
+        std::vector<Bin> prefix(BIN_NUM), suffix(BIN_NUM);
+        prefix.front() = bins.front();
+        suffix.back() = bins.back();
+        for (int i = 1; i < BIN_NUM; ++i) {
+            const int j = BIN_NUM - 1 - i;
+            prefix[i].count = prefix[i - 1].count + bins[i].count;
+            prefix[i].bound = Union(prefix[i - 1].bound, bins[i].bound);
+            suffix[j].count = suffix[j + 1].count + bins[j].count;
+            suffix[j].bound = Union(suffix[j + 1].bound, bins[j].bound);
         }
-        auto curr_z_cost = prefix_z[i].count * prefix_z[i].bound.SurfaceArea() + suffix_z[i + 1].count * suffix_z[i + 1].bound.SurfaceArea();
-        if (curr_z_cost < z_min_cost) {
-            z_min_cost = curr_z_cost;
-            z_split_pos = (i + 1) * (bound.pMax.z - bound.pMin.z) / (float)BIN_NUM + bound.pMin.z;
+
+        // 在相邻桶之间寻找代价最小的分割面
+        result.costs[axis] = std::numeric_limits<float>::infinity();
+        for (int i = 0; i < BIN_NUM - 1; ++i) {
+            const Bin& left = prefix[i];
+            const Bin& right = suffix[i + 1];
+            const double cost = left.count * left.bound.SurfaceArea()
+                              + right.count * right.bound.SurfaceArea();
+            if (cost < result.costs[axis]) {
+                result.costs[axis] = cost;
+                result.boundaries[axis] = (i + 1) * extent[axis] / BIN_NUM + origin;
+            }
         }
     }
-
-    return {{x_min_cost, y_min_cost, z_min_cost}, {x_split_pos, y_split_pos, z_split_pos}};
+    return result;
 }
 
 Intersection BVHAccel::Intersect(const Ray& ray) const
