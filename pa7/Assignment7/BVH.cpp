@@ -108,6 +108,25 @@ Intersection BVHAccel::Intersect(const Ray& ray) const
 Intersection BVHAccel::getIntersection(BVHBuildNode* node, const Ray& ray) const
 {
     // TODO Traverse the BVH to find intersection
+    if (!node) {
+      return {};
+    }
+    std::array<int, 3> dirIsNeg{ray.direction.x < 0, ray.direction.y < 0, ray.direction.z < 0};
+    if (!node->bounds.IntersectP(ray, ray.direction_inv, dirIsNeg)) {
+      return {};
+    }
+    // 和当前BVH节点包围盒相交
+    if (!node->left && !node->right) {
+      // 叶子节点
+      Intersection res = node->object->getIntersection(ray);
+      return res;
+    }
+    Intersection left_res = BVHAccel::getIntersection(node->left, ray);
+    Intersection right_res = BVHAccel::getIntersection(node->right, ray);
+    if (left_res.happened && right_res.happened) {
+      return left_res.distance <= right_res.distance ? left_res : right_res;
+    }
+    return left_res.happened ? left_res : right_res;
 
 }
 

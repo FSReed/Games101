@@ -96,7 +96,13 @@ inline bool Bounds3::IntersectP(const Ray& ray, const Vector3f& invDir,
     // invDir: ray direction(x,y,z), invDir=(1.0/x,1.0/y,1.0/z), use this because Multiply is faster that Division
     // dirIsNeg: ray direction(x,y,z), dirIsNeg=[int(x>0),int(y>0),int(z>0)], use this to simplify your logic
     // TODO test if ray bound intersects
-
+    Vector3f min_bound{(float)(*this)[dirIsNeg[0]][0], (float)(*this)[dirIsNeg[1]][1], (float)(*this)[dirIsNeg[2]][2]};
+    Vector3f max_bound{(float)(*this)[1 - dirIsNeg[0]][0], (float)(*this)[1 - dirIsNeg[1]][1], (float)(*this)[1 - dirIsNeg[2]][2]};
+    Vector3f min_ts = (min_bound - ray.origin) * invDir;
+    Vector3f max_ts = (max_bound - ray.origin) * invDir;
+    float t_enter = std::max(min_ts.x, std::max(min_ts.y, min_ts.z));
+    float t_exit = std::min(max_ts.x, std::min(max_ts.y, max_ts.z));
+    return t_enter <= t_exit && t_exit >= 0;
 }
 
 inline Bounds3 Union(const Bounds3& b1, const Bounds3& b2)
