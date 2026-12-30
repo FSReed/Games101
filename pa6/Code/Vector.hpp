@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <cmath>
+#include <cassert>
 #include <algorithm>
 
 class Vector3f {
@@ -27,9 +28,15 @@ public:
     { return Vector3f(v.x * r, v.y * r, v.z * r); }
     friend std::ostream & operator << (std::ostream &os, const Vector3f &v)
     { return os << v.x << ", " << v.y << ", " << v.z; }
-    double       operator[](int index) const;
-    double&      operator[](int index);
+    float operator[](int index) const {
+        assert(index >= 0 && index < 3);
+        return index == 0 ? x : (index == 1 ? y : z);
+    }
 
+    float& operator[](int index) {
+        assert(index >= 0 && index < 3);
+        return index == 0 ? x : (index == 1 ? y : z);
+    }
 
     static Vector3f Min(const Vector3f &p1, const Vector3f &p2) {
         return Vector3f(std::min(p1.x, p2.x), std::min(p1.y, p2.y),
@@ -41,10 +48,6 @@ public:
                        std::max(p1.z, p2.z));
     }
 };
-inline double Vector3f::operator[](int index) const {
-    return (&x)[index];
-}
-
 
 class Vector2f
 {

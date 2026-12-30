@@ -135,38 +135,37 @@ BVHBuildNode* BVHAccel::recursiveBuildSAH(std::vector<Object*> objects)
                 split_cost = std::move(cost_curr);
             }
         }
+        if (!target) {
+            std::cout << "Building BVH on " << objects.size() << " objects." << std::endl;
+            delete node;
+            return recursiveBuild(objects);
+        }
         // 现在target就是最小切分
+        int axis = -1;
         if (split_cost.x < split_cost.y && split_cost.x < split_cost.z) {
             // 沿x轴切分
-            std::sort(objects.begin(), objects.end(), [](auto o1, auto o2) {
-                return o1->getBounds().Centroid().x < o2->getBounds().Centroid().x;
-            });
+            axis = 0;
         } else if (split_cost.y < split_cost.z) {
             // 沿y轴切分
-            std::sort(objects.begin(), objects.end(), [](auto o1, auto o2) {
-                return o1->getBounds().Centroid().y < o2->getBounds().Centroid().y;
-            });
+            axis = 1;
         } else {
             // 沿z轴切分
-            std::sort(objects.begin(), objects.end(), [](auto o1, auto o2) {
-                return o1->getBounds().Centroid().z < o2->getBounds().Centroid().z;
-            });
+            axis = 2;
         }
 
-        int count = 0;
-        for (auto iter : objects) {
-            if (iter == target) break;
-            ++count;
-        }
+        const float boundary = target->getBounds().Centroid()[axis];
+        auto beginning = objects.begin();
+        auto ending = objects.end();
+        auto middling = std::partition(beginning, ending, [axis, boundary](auto obj) {
+            return obj->getBounds().Centroid()[axis] < boundary;
+        });
 
-        if (count == 0 || count == objects.size() - 1) {
+        if (middling == beginning || middling == ending) {
             std::cout << "Building BVH on " << objects.size() << " objects." << std::endl;
-            node = recursiveBuild(objects);
+            delete node;
+            return recursiveBuild(objects);
         } else {
-            std::cout << "left: " << count << ", right: " << objects.size() - count << std::endl;
-            auto beginning = objects.begin();
-            auto middling  = beginning + count;
-            auto ending = objects.end();
+            std::cout << "Left: " << middling - beginning << ", Right: " << ending - middling << std::endl;
             node->left = recursiveBuildSAH(std::vector<Object*>(beginning, middling));
             node->right = recursiveBuildSAH(std::vector<Object*>(middling, ending));
             node->bounds = Union(node->left->bounds, node->right->bounds);
@@ -213,7 +212,7 @@ float BVHAccel::getCost(std::vector<Object*> low, std::vector<Object*> high) {
     // 希望主函数无论如何要选择一个target
     // 那么返回一个足够大的值即可
     if (low.size() == 0) {
-        return std::numeric_limits<float>::infinity() / 2;
+        return std::numeric_limits<float>::infinity();
     }
     Bounds3 low_bound, high_bound, parent_bound;
     for (auto obj : low) {
