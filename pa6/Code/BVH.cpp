@@ -123,24 +123,30 @@ BVHBuildNode* BVHAccel::recursiveBuildSAH(std::vector<Object*> objects)
     }
     else {
         // 首先对每一个物体都判断沿x, y, z轴切分的cost，然后在所有方案中取最小cost
-        float min_cost = std::numeric_limits<float>::infinity();
-        Object* target = nullptr;
-        Vector3f split_cost;
-        for (auto obj : objects) {
-            Vector3f cost_curr = getSplitCosts(objects, obj);    // 返回分别沿x, y, z切分带来的cost
-            float curr_min_cost = std::min(cost_curr.x, std::min(cost_curr.y, cost_curr.z));
-            if (curr_min_cost < min_cost) {
-                min_cost = curr_min_cost;
-                target = obj;
-                split_cost = std::move(cost_curr);
-            }
-        }
-        if (!target) {
+        // float min_cost = std::numeric_limits<float>::infinity();
+        // Object* target = nullptr;
+        // Vector3f split_cost;
+        // for (auto obj : objects) {
+        //     Vector3f cost_curr = getSplitCosts(objects, obj);    // 返回分别沿x, y, z切分带来的cost
+        //     float curr_min_cost = std::min(cost_curr.x, std::min(cost_curr.y, cost_curr.z));
+        //     if (curr_min_cost < min_cost) {
+        //         min_cost = curr_min_cost;
+        //         target = obj;
+        //         split_cost = std::move(cost_curr);
+        //     }
+        // }
+        auto [split_cost, boundaries] = getSplitCosts_Binned(objects);
+        if (std::min(split_cost.x, std::min(split_cost.y, split_cost.z)) >= std::numeric_limits<float>::infinity()) {
             std::cout << "Building BVH on " << objects.size() << " objects." << std::endl;
             delete node;
             return recursiveBuild(objects);
         }
-        // 现在target就是最小切分
+        // if (!target) {
+        //     std::cout << "Building BVH on " << objects.size() << " objects." << std::endl;
+        //     delete node;
+        //     return recursiveBuild(objects);
+        // }
+        // // 现在target就是最小切分
         int axis = -1;
         if (split_cost.x < split_cost.y && split_cost.x < split_cost.z) {
             // 沿x轴切分
@@ -153,7 +159,7 @@ BVHBuildNode* BVHAccel::recursiveBuildSAH(std::vector<Object*> objects)
             axis = 2;
         }
 
-        const float boundary = target->getBounds().Centroid()[axis];
+        const float boundary = boundaries[axis];
         auto beginning = objects.begin();
         auto ending = objects.end();
         auto middling = std::partition(beginning, ending, [axis, boundary](auto obj) {
@@ -208,12 +214,6 @@ Vector3f BVHAccel::getSplitCosts(const std::vector<Object*>& objects, Object* ta
 }
 
 float BVHAccel::getCost(std::vector<Object*> low, std::vector<Object*> high) {
-    // 如果low为空，会返回NaN，导致主函数中target可能为nullptr
-    // 希望主函数无论如何要选择一个target
-    // 那么返回一个足够大的值即可
-    if (low.size() == 0) {
-        return std::numeric_limits<float>::infinity();
-    }
     Bounds3 low_bound, high_bound, parent_bound;
     for (auto obj : low) {
         low_bound = Union(low_bound, obj->getBounds());
@@ -226,6 +226,86 @@ float BVHAccel::getCost(std::vector<Object*> low, std::vector<Object*> high) {
 
     float denom = 1 / parent_bound.SurfaceArea();
     return (low.size() * low_bound.SurfaceArea() + high.size() * high_bound.SurfaceArea()) * denom;
+}
+
+SplitResult BVHAccel::getSplitCosts_Binned(const std::vector<Object*>& objects) {
+    Bounds3 bound;
+    std::vector<Bin> x_bins(BIN_NUM);
+    std::vector<Bin> y_bins(BIN_NUM);
+    std::vector<Bin> z_bins(BIN_NUM);
+    for (auto obj : objects) {
+        bound = Union(bound, obj->getBounds());
+    }
+
+    for (auto obj : objects) {
+        // rate = (x_curr - x_min) / (x_max - x_min); (0 -> 1)
+        // bucket_index = rate * bucket_num;(0 -> bucket_num);
+        // clamp to: 0 -> bucket_num - 1
+        Vector3f curr_pos = obj->getBounds().Centroid();
+        Vector3f denom = Vector3f{1 / (bound.pMax - bound.pMin).x, 1 / (bound.pMax - bound.pMin).y, 1 / (bound.pMax - bound.pMin).z};
+        auto bin_indices = (curr_pos - bound.pMin) * denom * BIN_NUM;
+        bin_indices.x = std::clamp((int)bin_indices.x, 0, BIN_NUM - 1);
+        bin_indices.y = std::clamp((int)bin_indices.y, 0, BIN_NUM - 1);
+        bin_indices.z = std::clamp((int)bin_indices.z, 0, BIN_NUM - 1);
+        ++x_bins[bin_indices.x].count;
+        ++y_bins[bin_indices.y].count;
+        ++z_bins[bin_indices.z].count;
+
+        x_bins[bin_indices.x].bound = Union(x_bins[bin_indices.x].bound, obj->getBounds());
+        y_bins[bin_indices.y].bound = Union(y_bins[bin_indices.y].bound, obj->getBounds());
+        z_bins[bin_indices.z].bound = Union(z_bins[bin_indices.z].bound, obj->getBounds());
+    }
+
+    // 制作前后缀数组
+    std::vector<Bin> prefix_x(BIN_NUM), suffix_x(BIN_NUM);
+    std::vector<Bin> prefix_y(BIN_NUM), suffix_y(BIN_NUM);
+    std::vector<Bin> prefix_z(BIN_NUM), suffix_z(BIN_NUM);
+    prefix_x[0] = x_bins[0];
+    suffix_x[BIN_NUM - 1] = x_bins[BIN_NUM - 1];
+    prefix_y[0] = y_bins[0];
+    suffix_y[BIN_NUM - 1] = y_bins[BIN_NUM - 1];
+    prefix_z[0] = z_bins[0];
+    suffix_z[BIN_NUM - 1] = z_bins[BIN_NUM - 1];
+    for (auto i = 1; i < BIN_NUM; ++i) {
+        prefix_x[i].count = prefix_x[i - 1].count + x_bins[i].count;
+        prefix_x[i].bound = Union(prefix_x[i - 1].bound, x_bins[i].bound);
+        suffix_x[BIN_NUM - i - 1].count = suffix_x[BIN_NUM - i].count + x_bins[BIN_NUM - i - 1].count;
+        suffix_x[BIN_NUM - i - 1].bound = Union(suffix_x[BIN_NUM - i].bound, x_bins[BIN_NUM - i - 1].bound);
+        // TODO: y and z
+        prefix_y[i].count = prefix_y[i - 1].count + y_bins[i].count;
+        prefix_y[i].bound = Union(prefix_y[i - 1].bound, y_bins[i].bound);
+        suffix_y[BIN_NUM - i - 1].count = suffix_y[BIN_NUM - i].count + y_bins[BIN_NUM - i - 1].count;
+        suffix_y[BIN_NUM - i - 1].bound = Union(suffix_y[BIN_NUM - i].bound, y_bins[BIN_NUM - i - 1].bound);
+        prefix_z[i].count = prefix_z[i - 1].count + z_bins[i].count;
+        prefix_z[i].bound = Union(prefix_z[i - 1].bound, z_bins[i].bound);
+        suffix_z[BIN_NUM - i - 1].count = suffix_z[BIN_NUM - i].count + z_bins[BIN_NUM - i - 1].count;
+        suffix_z[BIN_NUM - i - 1].bound = Union(suffix_z[BIN_NUM - i].bound, z_bins[BIN_NUM - i - 1].bound);
+    }
+
+    // 寻找桶的划分位置
+    float x_min_cost = std::numeric_limits<float>::infinity(), y_min_cost = x_min_cost, z_min_cost = x_min_cost;
+    // 分割位置位于两桶之间
+    float x_split_pos = 0, y_split_pos = 0, z_split_pos = 0;
+    for (auto i = 0; i < BIN_NUM - 1; ++i) {
+        auto curr_x_cost = prefix_x[i].count * prefix_x[i].bound.SurfaceArea() + suffix_x[i + 1].count * suffix_x[i + 1].bound.SurfaceArea();
+        if (curr_x_cost < x_min_cost) {
+            x_min_cost = curr_x_cost;
+            x_split_pos = (i + 1) * (bound.pMax.x - bound.pMin.x) / (float)BIN_NUM + bound.pMin.x;
+        }
+        // TODO: y and z
+        auto curr_y_cost = prefix_y[i].count * prefix_y[i].bound.SurfaceArea() + suffix_y[i + 1].count * suffix_y[i + 1].bound.SurfaceArea();
+        if (curr_y_cost < y_min_cost) {
+            y_min_cost = curr_y_cost;
+            y_split_pos = (i + 1) * (bound.pMax.y - bound.pMin.y) / (float)BIN_NUM + bound.pMin.y;
+        }
+        auto curr_z_cost = prefix_z[i].count * prefix_z[i].bound.SurfaceArea() + suffix_z[i + 1].count * suffix_z[i + 1].bound.SurfaceArea();
+        if (curr_z_cost < z_min_cost) {
+            z_min_cost = curr_z_cost;
+            z_split_pos = (i + 1) * (bound.pMax.z - bound.pMin.z) / (float)BIN_NUM + bound.pMin.z;
+        }
+    }
+
+    return {{x_min_cost, y_min_cost, z_min_cost}, {x_split_pos, y_split_pos, z_split_pos}};
 }
 
 Intersection BVHAccel::Intersect(const Ray& ray) const

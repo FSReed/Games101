@@ -18,6 +18,8 @@
 struct BVHBuildNode;
 // BVHAccel Forward Declarations
 struct BVHPrimitiveInfo;
+struct Bin;
+struct SplitResult;
 
 // BVHAccel Declarations
 inline int leafNodes, totalLeafNodes, totalPrimitives, interiorNodes;
@@ -43,10 +45,13 @@ public:
     Vector3f getSplitCosts(const std::vector<Object*>& objects, Object* obj);
     float getCost(std::vector<Object*> low, std::vector<Object*> high);
 
+    SplitResult getSplitCosts_Binned(const std::vector<Object*>& objects);
+
     // BVHAccel Private Data
     const int maxPrimsInNode;
     const SplitMethod splitMethod;
     std::vector<Object*> primitives;
+    int BIN_NUM = 11;
 };
 
 struct BVHBuildNode {
@@ -65,7 +70,15 @@ public:
     }
 };
 
+struct Bin {
+    int count = 0;
+    Bounds3 bound;
+};
 
+struct SplitResult {
+    Vector3f costs;
+    Vector3f boundaries;
+};
 
 
 #endif //RAYTRACING_BVH_H
