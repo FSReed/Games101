@@ -43,6 +43,8 @@ public:
                                                    const std::vector<Object *> &objects, uint32_t &index,
                                                    const Vector3f &dir, float specularExponent);
 
+    bool rayBlocked(const Ray& ray, const Intersection& curr_pos, const Intersection& sample_pos) const;
+
     // creating the scene (adding objects and lights)
     std::vector<Object* > objects;
     std::vector<std::unique_ptr<Light> > lights;
