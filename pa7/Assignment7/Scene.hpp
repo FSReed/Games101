@@ -23,6 +23,7 @@ public:
     Vector3f backgroundColor = Vector3f(0.235294, 0.67451, 0.843137);
     int maxDepth = 1;
     float RussianRoulette = 0.8;
+    float shadowEpsilon = 0.001f;
 
     Scene(int w, int h) : width(w), height(h)
     {}
