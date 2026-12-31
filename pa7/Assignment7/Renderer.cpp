@@ -3,6 +3,7 @@
 //
 
 #include <fstream>
+#include <thread>
 #include "Scene.hpp"
 #include "Renderer.hpp"
 
@@ -10,6 +11,7 @@
 inline float deg2rad(const float& deg) { return deg * M_PI / 180.0; }
 
 const float EPSILON = 0.00001;
+const int THREAD_NUM = 16;
 
 // The main render function. This where we iterate over all pixels in the image,
 // generate primary rays and cast these rays into the scene. The content of the
@@ -21,23 +23,27 @@ void Renderer::Render(const Scene& scene)
     float scale = tan(deg2rad(scene.fov * 0.5));
     float imageAspectRatio = scene.width / (float)scene.height;
     Vector3f eye_pos(278, 273, -800);
-    int m = 0;
 
     // change the spp value to change sample ammount
-    int spp = 16;
+    int spp = 1;
     std::cout << "SPP: " << spp << "\n";
     for (uint32_t j = 0; j < scene.height; ++j) {
-        for (uint32_t i = 0; i < scene.width; ++i) {
-            // generate primary ray direction
-            float x = (2 * (i + 0.5) / (float)scene.width - 1) *
-                      imageAspectRatio * scale;
-            float y = (1 - 2 * (j + 0.5) / (float)scene.height) * scale;
-
-            Vector3f dir = normalize(Vector3f(-x, y, 1));
-            for (int k = 0; k < spp; k++){
-                framebuffer[m] += scene.castRay(Ray(eye_pos, dir), 0) / spp;  
-            }
-            m++;
+        float y = (1 - 2 * (j + 0.5) / (float)scene.height) * scale;
+        int group_size = std::ceil(scene.width / (float)THREAD_NUM);
+        std::vector<std::thread> workers;
+        for (uint32_t i = 0; i < scene.width; i += group_size) {
+            workers.emplace_back([&, i]() {
+                for (uint32_t k = i; k < i + group_size && k < scene.width; ++k) {
+                    float x = (2 * (k + 0.5) / (float)scene.width - 1) * imageAspectRatio * scale;
+                    Vector3f dir = normalize(Vector3f(-x, y, 1));
+                    for (int sp_cnt = 0; sp_cnt < spp; sp_cnt++){
+                        framebuffer[j * scene.width + k] += scene.castRay(Ray(eye_pos, dir), 0) / spp;
+                    }
+                }
+            });
+        }
+        for (int i = 0; i < THREAD_NUM; ++i) {
+            workers[i].join();
         }
         UpdateProgress(j / (float)scene.height);
     }
