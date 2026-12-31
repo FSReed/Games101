@@ -3,6 +3,7 @@
 //
 
 #include <fstream>
+#include <mutex>
 #include <thread>
 #include "Scene.hpp"
 #include "Renderer.hpp"
@@ -25,27 +26,32 @@ void Renderer::Render(const Scene& scene)
     Vector3f eye_pos(278, 273, -800);
 
     // change the spp value to change sample ammount
-    int spp = 1;
+    int spp = 16;
     std::cout << "SPP: " << spp << "\n";
-    for (uint32_t j = 0; j < scene.height; ++j) {
-        float y = (1 - 2 * (j + 0.5) / (float)scene.height) * scale;
-        int group_size = std::ceil(scene.width / (float)THREAD_NUM);
-        std::vector<std::thread> workers;
-        for (uint32_t i = 0; i < scene.width; i += group_size) {
-            workers.emplace_back([&, i]() {
-                for (uint32_t k = i; k < i + group_size && k < scene.width; ++k) {
-                    float x = (2 * (k + 0.5) / (float)scene.width - 1) * imageAspectRatio * scale;
+    int group_size = std::ceil(scene.height / (float)THREAD_NUM);
+    std::mutex mut;
+    int row_count = 0;
+    std::vector<std::thread> workers;
+    for (uint32_t row = 0; row < scene.height; row += group_size) {
+        workers.emplace_back([&, row]() {
+            for (uint32_t j = row; j < row + group_size && j < scene.height; ++j) {
+                float y = (1 - 2 * (j + 0.5) / (float)scene.height) * scale;
+                for (uint32_t i = 0; i < scene.width; ++i) {
+                    float x = (2 * (i + 0.5) / (float)scene.width - 1) * imageAspectRatio * scale;
                     Vector3f dir = normalize(Vector3f(-x, y, 1));
                     for (int sp_cnt = 0; sp_cnt < spp; sp_cnt++){
-                        framebuffer[j * scene.width + k] += scene.castRay(Ray(eye_pos, dir), 0) / spp;
+                        framebuffer[j * scene.width + i] += scene.castRay(Ray(eye_pos, dir), 0) / spp;
                     }
                 }
-            });
-        }
-        for (int i = 0; i < THREAD_NUM; ++i) {
-            workers[i].join();
-        }
-        UpdateProgress(j / (float)scene.height);
+                mut.lock();
+                ++row_count;
+                UpdateProgress(row_count / (float)scene.height);
+                mut.unlock();
+            }
+        });
+    }
+    for (int i = 0; i < THREAD_NUM; ++i) {
+        workers[i].join();
     }
     UpdateProgress(1.f);
 
