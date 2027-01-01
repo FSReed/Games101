@@ -55,8 +55,10 @@ public:
         float c = dotProduct(L, L) - radius2;
         float t0, t1;
         if (!solveQuadratic(a, b, c, t0, t1)) return result;
-        if (t0 < 0) t0 = t1;
-        if (t0 < 0) return result;
+        // Secondary rays start on the surface. Ignore roundoff on outward rays.
+        if (b >= 0.f && std::abs(c) <= 1e-5f * radius2) return result;
+        if (t0 <= ray.t_min) t0 = t1;
+        if (t0 <= ray.t_min || t0 > ray.t_max) return result;
         result.happened=true;
 
         result.coords = Vector3f(ray.origin + ray.direction * t0);
@@ -71,7 +73,7 @@ public:
     { N = normalize(P - center); }
 
     Vector3f evalDiffuseColor(const Vector2f &st)const {
-        //return m->getColor();
+        return m->Kd;
     }
     Bounds3 getBounds(){
         return Bounds3(Vector3f(center.x-radius, center.y-radius, center.z-radius),

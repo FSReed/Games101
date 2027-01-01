@@ -7,7 +7,7 @@
 
 #include "Vector.hpp"
 
-enum MaterialType { DIFFUSE};
+enum MaterialType { DIFFUSE, MICROFACET, CU, CLOTH };
 
 class Material{
 private:
@@ -131,7 +131,7 @@ Vector3f Material::getColorAt(double u, double v) {
 
 Vector3f Material::sample(const Vector3f &wi, const Vector3f &N){
     switch(m_type){
-        case DIFFUSE:
+        default:
         {
             // uniform sample on the hemisphere
             float x_1 = get_random_float(), x_2 = get_random_float();
@@ -147,7 +147,7 @@ Vector3f Material::sample(const Vector3f &wi, const Vector3f &N){
 
 float Material::pdf(const Vector3f &wi, const Vector3f &wo, const Vector3f &N){
     switch(m_type){
-        case DIFFUSE:
+        default:
         {
             // uniform sample probability 1 / (2 * PI)
             if (dotProduct(wo, N) > 0.0f)
@@ -160,18 +160,53 @@ float Material::pdf(const Vector3f &wi, const Vector3f &wo, const Vector3f &N){
 }
 
 Vector3f Material::eval(const Vector3f &wi, const Vector3f &wo, const Vector3f &N){
+    Vector3f H = normalize(wi + wo);
+    float NoL = dotProduct(wi, N);
+    float NoV = dotProduct(wo, N);
+    float NoH = dotProduct(H, N);
+    if (NoL <= 0.f || NoV <= 0.f) {
+        return {0.f, 0.f, 0.f};
+    }
+
     switch(m_type){
         case DIFFUSE:
         {
             // calculate the contribution of diffuse   model
-            float cosalpha = dotProduct(N, wo);
-            if (cosalpha > 0.0f) {
-                Vector3f diffuse = Kd / M_PI;
-                return diffuse;
-            }
-            else
-                return Vector3f(0.0f);
-            break;
+            Vector3f diffuse = Kd / M_PI;
+            return diffuse;
+        }
+        case MICROFACET:
+        {
+            float kr;
+            fresnel(-wi, H, ior, kr);
+            // 越平的出射光线更有可能被遮挡，按照cos分布，越接近0越容易被遮挡
+            float G = NoL * NoV;
+            // H集中分布于平面法线附近
+            int n = 5;
+            float Dh = (n + 2) * std::pow(NoH, n) / (2 * M_PI);
+            return Kd * kr * G * Dh / (4.f * NoL * NoV);
+        }
+        case CU:
+        {
+            float alpha = 0.08;
+            auto G = [alpha](float x) -> float {
+                    return 2 * x / (x + std::sqrt((1 - alpha * alpha) * x * x + alpha * alpha));
+            };
+            float Gl = G(NoL);
+            float Gv = G(NoV);
+            float Dh = alpha * alpha / (M_PI * std::pow((NoH * NoH * (alpha * alpha - 1)) + 1, 2));
+            auto q = std::clamp(dotProduct(wo, H), 0.f, 1.f);
+            auto F = Kd + (Vector3f(1.f) - Kd) * std::pow(1 - q, 5);
+            return F * (Gl * Gv) * Dh / (4.f * NoL * NoV);
+
+        }
+        case CLOTH:
+        {
+            float alpha = 0.2;
+            float k = 1 / alpha;
+            float D = (k + 2) * std::pow(std::max(0.f, 1 - NoH * NoH), k / 2) / (2 * M_PI);
+            float Vis = 1 / (4 * (NoL + NoV - NoL * NoV));
+            return 0.8 * Kd * D * Vis + 0.2 * Kd / M_PI;
         }
     }
 }
